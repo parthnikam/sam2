@@ -21,8 +21,16 @@ import {FileRejection, FileWithPath, useDropzone} from 'react-dropzone';
 import {graphql, useMutation} from 'react-relay';
 
 const ACCEPT_VIDEOS = {
-  'video/mp4': ['.mp4'],
-  'video/quicktime': ['.mov'],
+  'video/*': [],
+  // Some desktop browsers report these files as application/octet-stream.
+  'application/octet-stream': [
+    '.mp4',
+    '.mov',
+    '.m4v',
+    '.webm',
+    '.mkv',
+    '.avi',
+  ],
 };
 
 // 70 MB default max video upload size
@@ -76,6 +84,14 @@ export default function useUploadVideo({
           setError(
             `File too large. Try a video under ${MAX_FILE_SIZE_IN_MB} MB`,
           );
+          return;
+        }
+        if (code === 'file-invalid-type') {
+          setError('Unsupported video format. Try MP4, MOV, WebM, MKV, or AVI.');
+          return;
+        }
+        if (code === 'too-many-files') {
+          setError('Choose one video at a time.');
           return;
         }
       }

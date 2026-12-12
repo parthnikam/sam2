@@ -9,6 +9,7 @@ services:
 
   backend:
     image: sam2/backend
+    runtime: nvidia
     build:
       context: .
       dockerfile: backend.Dockerfile
@@ -16,8 +17,10 @@ services:
       - 7263:5000
     volumes:
       - ./demo/data/:/data/:rw
+      - ./checkpoints/:/opt/sam2/checkpoints/:ro
     environment:
       - SERVER_ENVIRONMENT=DEV
+      - MODEL_SIZE=${MODEL_SIZE:-base_plus}
       - GUNICORN_WORKERS=1
       # Inference API needs to have at least 2 threads to handle an incoming
       # parallel cancel propagation request
@@ -33,10 +36,3 @@ services:
       - VIDEO_ENCODE_MAX_WIDTH=1280
       - VIDEO_ENCODE_MAX_HEIGHT=720
       - VIDEO_ENCODE_VERBOSE=False
-    deploy:
-      resources:
-        reservations:
-          devices:
-            - driver: nvidia
-              count: 1
-              capabilities: [gpu]

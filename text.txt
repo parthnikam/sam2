@@ -1,0 +1,76 @@
+(base) ceamthoragx@ceamthoragx:~/Public/digital_twinning/sam2$ docker compose build --progress=plain --no-cache backend
+--progress is a global compose flag, better use `docker compose --progress xx build ...
+ Image sam2/backend Building
+#1 [internal] load local bake definitions
+#1 reading from stdin 574B done
+#1 DONE 0.0s
+
+#2 [internal] load build definition from backend.Dockerfile
+#2 transferring dockerfile: 2.12kB done
+#2 DONE 0.0s
+
+#3 [internal] load metadata for docker.io/pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime
+#3 DONE 0.8s
+
+#4 [internal] load .dockerignore
+#4 transferring context: 2B done
+#4 DONE 0.0s
+
+#5 [ 1/15] FROM docker.io/pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime@sha256:831247999fbf7e08f61b3e39f6d77ee434f38f6f07f769d00db451e853878067
+#5 resolve docker.io/pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime@sha256:831247999fbf7e08f61b3e39f6d77ee434f38f6f07f769d00db451e853878067 done
+#5 CACHED
+
+#6 [internal] load build context
+#6 transferring context: 3.32kB done
+#6 DONE 0.0s
+
+#7 [14/15] ADD https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt /opt/sam2/checkpoints/sam2.1_hiera_large.pt
+#7 CACHED
+
+#8 [12/15] ADD https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_small.pt /opt/sam2/checkpoints/sam2.1_hiera_small.pt
+#8 CACHED
+
+#9 [13/15] ADD https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt /opt/sam2/checkpoints/sam2.1_hiera_base_plus.pt
+#9 CACHED
+
+#10 [11/15] ADD https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt /opt/sam2/checkpoints/sam2.1_hiera_tiny.pt
+#10 CACHED
+
+#11 [ 2/15] RUN apt-get update && apt-get install -y --no-install-recommends     ffmpeg     libavutil-dev     libavcodec-dev     libavformat-dev     libswscale-dev     pkg-config     build-essential     libffi-dev
+#11 0.235 exec /bin/sh: exec format error
+#11 ERROR: process "/bin/sh -c apt-get update && apt-get install -y --no-install-recommends     ffmpeg     libavutil-dev     libavcodec-dev     libavformat-dev     libswscale-dev     pkg-config     build-essential     libffi-dev" did not complete successfully: exit code: 255
+------
+ > [ 2/15] RUN apt-get update && apt-get install -y --no-install-recommends     ffmpeg     libavutil-dev     libavcodec-dev     libavformat-dev     libswscale-dev     pkg-config     build-essential     libffi-dev:
+0.235 exec /bin/sh: exec format error
+------
+backend.Dockerfile:18
+
+--------------------
+
+  17 |     # Install system requirements
+
+  18 | >>> RUN apt-get update && apt-get install -y --no-install-recommends \
+
+  19 | >>>     ffmpeg \
+
+  20 | >>>     libavutil-dev \
+
+  21 | >>>     libavcodec-dev \
+
+  22 | >>>     libavformat-dev \
+
+  23 | >>>     libswscale-dev \
+
+  24 | >>>     pkg-config \
+
+  25 | >>>     build-essential \
+
+  26 | >>>     libffi-dev
+
+  27 |
+
+--------------------
+
+failed to solve: process "/bin/sh -c apt-get update && apt-get install -y --no-install-recommends     ffmpeg     libavutil-dev     libavcodec-dev     libavformat-dev     libswscale-dev     pkg-config     build-essential     libffi-dev" did not complete successfully: exit code: 255
+
+

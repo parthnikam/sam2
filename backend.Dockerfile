@@ -1,5 +1,6 @@
-ARG BASE_IMAGE=pytorch/pytorch:2.5.1-cuda12.1-cudnn9-runtime
-ARG MODEL_SIZE=base_plus
+# Jetson AGX Thor is ARM64. NVIDIA's PyTorch image includes an ARM64
+# CUDA-enabled build of PyTorch that supports Thor's integrated GPU.
+ARG BASE_IMAGE=nvcr.io/nvidia/pytorch:25.08-py3
 
 FROM ${BASE_IMAGE}
 
@@ -12,27 +13,26 @@ ENV GUNICORN_PORT=5000
 ENV APP_ROOT=/opt/sam2
 ENV PYTHONUNBUFFERED=1
 ENV SAM2_BUILD_CUDA=0
-ENV MODEL_SIZE=${MODEL_SIZE}
+ENV MODEL_SIZE=base_plus
 
 # Install system requirements
 RUN apt-get update && apt-get install -y --no-install-recommends \
     ffmpeg \
+    curl \
     libavutil-dev \
     libavcodec-dev \
     libavformat-dev \
     libswscale-dev \
     pkg-config \
     build-essential \
-    libffi-dev
+    libffi-dev \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY setup.py .
 COPY README.md .
 
-RUN pip install --upgrade pip setuptools
-RUN pip install -e ".[interactive-demo]"
-
-# https://github.com/Kosinkadink/ComfyUI-VideoHelperSuite/issues/69#issuecomment-1826764707
-RUN rm /opt/conda/bin/ffmpeg && ln -s /bin/ffmpeg /opt/conda/bin/ffmpeg
+RUN python3 -m pip install --upgrade pip setuptools \
+    && python3 -m pip install -e ".[interactive-demo]"
 
 # Make app directory. This directory will host all files required for the
 # backend and SAM 2 inference files.
@@ -43,12 +43,6 @@ COPY demo/backend/server ${APP_ROOT}/server
 
 # Copy SAM 2 inference files
 COPY sam2 ${APP_ROOT}/server/sam2
-
-# Download SAM 2.1 checkpoints
-ADD https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_tiny.pt ${APP_ROOT}/checkpoints/sam2.1_hiera_tiny.pt
-ADD https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_small.pt ${APP_ROOT}/checkpoints/sam2.1_hiera_small.pt
-ADD https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_base_plus.pt ${APP_ROOT}/checkpoints/sam2.1_hiera_base_plus.pt
-ADD https://dl.fbaipublicfiles.com/segment_anything_2/092824/sam2.1_hiera_large.pt ${APP_ROOT}/checkpoints/sam2.1_hiera_large.pt
 
 WORKDIR ${APP_ROOT}/server
 

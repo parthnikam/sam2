@@ -60,7 +60,10 @@ export default function UploadOption({onUpload}: Props) {
         variant="gradient"
         title={
           error !== null ? (
-            'Upload Error'
+            <>
+              Upload Error
+              <div className="text-xs opacity-70">{error}</div>
+            </>
           ) : isMobile ? (
             <>
               Upload{' '}
