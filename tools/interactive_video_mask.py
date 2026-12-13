@@ -565,7 +565,10 @@ def maybe_prompt_frame(
     return action == "labeled", next_obj_id, prompt_enabled
 
 
-def load_image_folder(folder: Path):
+def load_image_folder(folder: Path, skip: int = 0):
+    """Return sorted image paths in ``folder``, optionally skipping frames."""
+    if skip < 0:
+        raise ValueError(f"skip must be >= 0, got {skip}")
 
     images = sorted(
         [
@@ -582,6 +585,9 @@ def load_image_folder(folder: Path):
             f"No supported images found in {folder}"
         )
 
+    if skip > 0:
+        images = images[:: skip + 1]
+
     return images
 
 
@@ -591,15 +597,17 @@ def process_image_folder(
     device,
     output_dir: Path = None,
     min_mask_ratio: float = 0.001,
+    skip: int = 0,
 ):
 
     import tempfile
 
-    image_paths = load_image_folder(folder)
+    image_paths = load_image_folder(folder, skip=skip)
 
     output_dir = output_dir or folder / "masked"
-    mask_video_output = folder / "masks.mp4"
-    overlay_video_output = folder / "masked_overlay.mp4"
+    video_output_dir = folder.parent
+    mask_video_output = video_output_dir / "masks.mp4"
+    overlay_video_output = video_output_dir / "masked_overlay.mp4"
 
     with tempfile.TemporaryDirectory(
         prefix="sam2_images_"
@@ -623,7 +631,13 @@ def process_image_folder(
                     f"Could not prepare image: {image_path}"
                 )
 
-        print(f"Loaded {len(image_paths)} images.")
+        if skip > 0:
+            print(
+                f"Loaded {len(image_paths)} images "
+                f"(skipping {skip} frame(s) between kept frames)."
+            )
+        else:
+            print(f"Loaded {len(image_paths)} images.")
 
         with torch.inference_mode(), inference_context(device):
             state = predictor.init_state(
@@ -1045,10 +1059,23 @@ def main():
         ),
     )
 
+    parser.add_argument(
+        "--skip",
+        type=int,
+        default=0,
+        help=(
+            "Number of frames to skip between kept frames in an image folder "
+            "(default: 0, process all frames; e.g., 1 alternates every 2nd frame)."
+        ),
+    )
+
     args = parser.parse_args()
 
     if not 0.0 <= args.min_mask_ratio <= 1.0:
         parser.error("--min-mask-ratio must be between 0.0 and 1.0.")
+
+    if args.skip < 0:
+        parser.error("--skip must be 0 or greater.")
 
     input_path = args.input.expanduser().resolve()
 
@@ -1113,9 +1140,16 @@ def main():
             args.output.expanduser().resolve()
             if args.output else None,
             min_mask_ratio=args.min_mask_ratio,
+            skip=args.skip,
         )
 
     elif input_path.suffix.lower() == ".mp4":
+
+        if args.skip > 0:
+            print(
+                "Warning: --skip only applies to image folder inputs; ignoring --skip for MP4 video.",
+                file=sys.stderr,
+            )
 
         video_dir = input_path.with_name(
             f"{input_path.stem}_videos"
