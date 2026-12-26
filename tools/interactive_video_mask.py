@@ -215,19 +215,24 @@ def add_instructions(
     total_frames: int = 0,
     prompt_reason: str = "",
     is_initial: bool = True,
+    num_refs: int = 0,
+    has_slider: bool = False,
 ):
 
     view = frame.copy()
     total_label = str(total_frames) if total_frames > 0 else "?"
     header = f"Frame {frame_idx + 1}/{total_label}"
+    if num_refs > 0:
+        header = f"{header} | Refs: {num_refs}"
     if prompt_reason:
         header = f"{header} | {prompt_reason}"
 
-    controls = (
-        "n: new obj  1-8: select  s: skip frame  q/Esc: continue"
-        if is_initial
-        else "n: new obj  1-8: select  s: skip  c: auto-run rest  q/Esc: continue"
-    )
+    if is_initial and has_slider:
+        controls = "Slider/a/d: frame  n: new obj  1-8: select  q/Esc/Enter: run"
+    elif is_initial:
+        controls = "n: new obj  1-8: select  s: skip frame  q/Esc: continue"
+    else:
+        controls = "n: new obj  1-8: select  s: skip  c: auto-run rest  q/Esc: continue"
 
     lines = [
         header,
@@ -274,13 +279,20 @@ def select_objects(
     selected_obj: int = 1,
     next_obj: int = 1,
     is_initial: bool = True,
+    read_frame=None,
+    labeled_frames: Optional[set] = None,
 ) -> Tuple[str, int, bool]:
-    """Prompt the user to add point labels on a given frame.
+    """Prompt the user to add point labels on one or more frames.
+
+    When ``read_frame`` is provided and ``total_frames > 1``, a slider allows
+    scrubbing through any frame to mark multiple reference frames.
 
     Returns (action, next_obj, disable_prompts), where action is one of
     'labeled', 'skip', or 'quit'.
     """
-    height, width = frame.shape[:2]
+    current_idx = frame_idx
+    current_frame = frame
+    height, width = current_frame.shape[:2]
 
     scale = min(
         1.0,
@@ -296,22 +308,29 @@ def select_objects(
     cv2.namedWindow(window, cv2.WINDOW_NORMAL)
     cv2.resizeWindow(window, view_width, view_height)
 
-    preview_masks = dict(initial_masks) if initial_masks else {}
-    points = []
+    masks_by_frame: Dict[int, Dict[int, np.ndarray]] = {}
+    if initial_masks:
+        masks_by_frame[current_idx] = dict(initial_masks)
+    points_by_frame: Dict[int, list] = {}
+    has_slider = read_frame is not None and total_frames > 1
 
     def redraw():
 
         canvas = cv2.resize(
-            frame,
+            current_frame,
             (view_width, view_height),
         )
 
-        canvas = overlay_masks(canvas, preview_masks)
+        canvas = overlay_masks(canvas, masks_by_frame.get(current_idx, {}))
 
-        for obj_id, x, y, label in points:
+        fh, fw = current_frame.shape[:2]
+        sx = view_width / fw
+        sy = view_height / fh
 
-            px = round(x * scale)
-            py = round(y * scale)
+        for obj_id, x, y, label in points_by_frame.get(current_idx, []):
+
+            px = round(x * sx)
+            py = round(y * sy)
 
             color = (
                 color_for(obj_id)
@@ -342,16 +361,38 @@ def select_objects(
             add_instructions(
                 canvas,
                 selected_obj,
-                frame_idx=frame_idx,
+                frame_idx=current_idx,
                 total_frames=total_frames,
                 prompt_reason=prompt_reason,
                 is_initial=is_initial,
+                num_refs=len(points_by_frame),
+                has_slider=has_slider,
             ),
         )
 
-    def on_mouse(event, x, y, _flags, _userdata):
+    def set_frame(new_idx: int):
+        nonlocal current_idx, current_frame
+        if (
+            read_frame is None
+            or new_idx == current_idx
+            or new_idx < 0
+            or (total_frames > 0 and new_idx >= total_frames)
+        ):
+            return
+        new_frame = read_frame(new_idx)
+        if new_frame is None:
+            return
+        current_idx = new_idx
+        current_frame = new_frame
+        redraw()
 
-        nonlocal preview_masks
+    def on_trackbar(pos: int):
+        set_frame(pos)
+
+    if has_slider:
+        cv2.createTrackbar("Frame", window, current_idx, total_frames - 1, on_trackbar)
+
+    def on_mouse(event, x, y, _flags, _userdata):
 
         if event not in (
             cv2.EVENT_LBUTTONDOWN,
@@ -359,14 +400,16 @@ def select_objects(
         ):
             return
 
+        fh, fw = current_frame.shape[:2]
+
         image_x = min(
-            width - 1,
-            max(0, round(x / scale)),
+            fw - 1,
+            max(0, round(x * fw / view_width)),
         )
 
         image_y = min(
-            height - 1,
-            max(0, round(y / scale)),
+            fh - 1,
+            max(0, round(y * fh / view_height)),
         )
 
         label = (
@@ -388,7 +431,7 @@ def select_objects(
             _, object_ids, mask_logits = (
                 predictor.add_new_points_or_box(
                     inference_state=state,
-                    frame_idx=frame_idx,
+                    frame_idx=current_idx,
                     obj_id=selected_obj,
                     points=point,
                     labels=labels,
@@ -396,14 +439,16 @@ def select_objects(
                 )
             )
 
-        preview_masks = masks_from_output(
+        masks_by_frame[current_idx] = masks_from_output(
             object_ids,
             mask_logits,
         )
 
-        points.append(
+        points_by_frame.setdefault(current_idx, []).append(
             (selected_obj, image_x, image_y, label)
         )
+        if labeled_frames is not None:
+            labeled_frames.add(current_idx)
 
         redraw()
 
@@ -412,12 +457,15 @@ def select_objects(
     redraw()
 
     print(
-        f"Frame {frame_idx + 1}/{total_frames or '?'}: "
+        f"Frame {current_idx + 1}/{total_frames or '?'}: "
         f"{prompt_reason or 'Select objects using mouse clicks.'}"
     )
     print("Left click = include | Right click = exclude")
     print("Press n for another object, 1-8 to switch object.")
-    if is_initial:
+    if is_initial and has_slider:
+        print("Use the Frame slider (or a/d) to browse any frame and mark multiple reference frames.")
+        print("Press q, Esc, or Enter to start segmentation (or quit if no points were clicked).")
+    elif is_initial:
         print("Press s to skip empty frame, q or Esc to start/quit.")
     else:
         print("Press s to keep current mask & skip, c to run remaining frames without prompting, q or Esc to continue.")
@@ -429,20 +477,25 @@ def select_objects(
 
         key = cv2.waitKey(30) & 0xFF
 
-        if key in (ord("q"), 27):
-            if points:
+        if key in (ord("q"), 27) or (has_slider and is_initial and key in (10, 13)):
+            if points_by_frame:
                 action = "labeled"
             else:
                 action = "quit" if is_initial else "skip"
             break
 
-        if key == ord("s") and not points:
+        if has_slider:
+            if key in (ord("a"), ord(",")):
+                cv2.setTrackbarPos("Frame", window, max(0, current_idx - 1))
+            elif key in (ord("d"), ord("."), ord("s")):
+                cv2.setTrackbarPos("Frame", window, min(total_frames - 1, current_idx + 1))
+        elif key == ord("s") and not points_by_frame:
             action = "skip"
             break
 
         if key == ord("c") and not is_initial:
             disable_prompts = True
-            action = "labeled" if points else "skip"
+            action = "labeled" if points_by_frame else "skip"
             break
 
         if key == ord("n"):
@@ -463,14 +516,14 @@ def select_objects(
                 window,
                 cv2.WND_PROP_VISIBLE,
             ) < 1:
-                if points:
+                if points_by_frame:
                     action = "labeled"
                 else:
                     action = "quit" if is_initial else "skip"
                 break
 
         except cv2.error:
-            if points:
+            if points_by_frame:
                 action = "labeled"
             else:
                 action = "quit" if is_initial else "skip"
@@ -487,31 +540,28 @@ def select_initial_frame(
     predictor,
     state,
     device,
-) -> Optional[Tuple[int, int]]:
-    """Prompt on frames starting from 0 until an object is labeled or user quits."""
-    frame_idx = 0
-    while True:
-        frame = read_frame(frame_idx)
-        if frame is None:
-            if frame_idx == 0:
-                raise RuntimeError("Could not read first frame.")
-            return None
+) -> Optional[Tuple[int, int, set]]:
+    """Allow scrubbing through frames to mark one or more reference frames."""
+    frame = read_frame(0)
+    if frame is None:
+        raise RuntimeError("Could not read first frame.")
 
-        action, next_obj_id, _ = select_objects(
-            frame,
-            predictor,
-            state,
-            device,
-            frame_idx=frame_idx,
-            total_frames=total_frames,
-            prompt_reason="Initial object selection",
-            is_initial=True,
-        )
-        if action == "labeled":
-            return frame_idx, next_obj_id
-        if action == "quit":
-            return None
-        frame_idx += 1
+    labeled_frames = set()
+    action, next_obj_id, _ = select_objects(
+        frame,
+        predictor,
+        state,
+        device,
+        frame_idx=0,
+        total_frames=total_frames,
+        prompt_reason="Browse & click reference frames",
+        is_initial=True,
+        read_frame=read_frame,
+        labeled_frames=labeled_frames,
+    )
+    if action == "labeled" and labeled_frames:
+        return min(labeled_frames), next_obj_id, labeled_frames
+    return None
 
 
 def maybe_prompt_frame(
@@ -591,6 +641,37 @@ def load_image_folder(folder: Path, skip: int = 0):
     return images
 
 
+def propagate_reverse_prefix(
+    predictor,
+    state,
+    device,
+    initial_frame_idx: int,
+    width: int,
+    height: int,
+) -> Dict[int, Tuple[np.ndarray, Dict[int, np.ndarray]]]:
+    """Propagate backwards from ``initial_frame_idx`` to cover frames ``0 .. initial_frame_idx - 1``."""
+    reverse_results: Dict[int, Tuple[np.ndarray, Dict[int, np.ndarray]]] = {}
+    if initial_frame_idx <= 0:
+        return reverse_results
+
+    with torch.inference_mode(), inference_context(device):
+        for frame_idx, object_ids, mask_logits in (
+            predictor.propagate_in_video(
+                state,
+                start_frame_idx=initial_frame_idx,
+                reverse=True,
+            )
+        ):
+            if frame_idx >= initial_frame_idx:
+                continue
+            reverse_results[frame_idx] = (
+                mask_from_logits(mask_logits, width, height),
+                masks_from_output(object_ids, mask_logits),
+            )
+
+    return reverse_results
+
+
 def process_image_folder(
     folder: Path,
     predictor,
@@ -651,7 +732,7 @@ def process_image_folder(
         height, width = first_frame.shape[:2]
 
         def read_image_frame(idx: int):
-            if idx >= total_frames:
+            if idx < 0 or idx >= total_frames:
                 return None
             if idx == 0:
                 return first_frame
@@ -671,7 +752,7 @@ def process_image_folder(
             print("No points selected. Nothing saved.")
             predictor.reset_state(state)
             return
-        initial_frame_idx, next_obj_id = initial
+        initial_frame_idx, next_obj_id, labeled_frames = initial
 
         print("Propagating masks across images...")
 
@@ -708,27 +789,37 @@ def process_image_folder(
 
         try:
 
+            reverse_results = propagate_reverse_prefix(
+                predictor,
+                state,
+                device,
+                initial_frame_idx,
+                width,
+                height,
+            )
+
             blank_mask = np.zeros((height, width), dtype=np.uint8)
-            blank_mask_bgr = cv2.cvtColor(blank_mask, cv2.COLOR_GRAY2BGR)
             for idx in range(initial_frame_idx):
                 original_path = image_paths[idx]
                 original_frame = cv2.imread(str(original_path))
                 if original_frame is None:
                     raise RuntimeError(f"Could not read image: {original_path}")
-                save_binary_mask(blank_mask, output_dir / original_path.name)
-                mask_writer.write(blank_mask_bgr)
-                if original_frame.shape[:2] != (height, width):
-                    original_frame = cv2.resize(
-                        original_frame,
+                mask, object_masks = reverse_results.pop(idx, (blank_mask, {}))
+                save_binary_mask(mask, output_dir / original_path.name)
+                mask_writer.write(cv2.cvtColor(mask, cv2.COLOR_GRAY2BGR))
+                overlay_frame = overlay_masks(original_frame, object_masks)
+                if overlay_frame.shape[:2] != (height, width):
+                    overlay_frame = cv2.resize(
+                        overlay_frame,
                         (width, height),
                         interpolation=cv2.INTER_LINEAR,
                     )
-                overlay_writer.write(original_frame)
+                overlay_writer.write(overlay_frame)
                 processed += 1
                 log_progress(processed, total_frames, device, "images")
 
             next_start_frame = initial_frame_idx
-            handled_frames = {initial_frame_idx}
+            handled_frames = set(labeled_frames)
             prompt_enabled = True
 
             with torch.inference_mode(), inference_context(device):
@@ -874,9 +965,19 @@ def process_video(
                 video_path=str(video_path)
             )
 
-        def read_video_frame(_idx: int):
+        last_read_idx = -1
+
+        def read_video_frame(idx: int):
+            nonlocal last_read_idx
+            if idx < 0 or (frame_count > 0 and idx >= frame_count):
+                return None
+            if idx != last_read_idx + 1:
+                capture.set(cv2.CAP_PROP_POS_FRAMES, idx)
             ok, frame = capture.read()
-            return frame if ok else None
+            if not ok:
+                return None
+            last_read_idx = idx
+            return frame
 
         initial = select_initial_frame(
             read_video_frame,
@@ -889,7 +990,7 @@ def process_video(
             print("No points selected.")
             predictor.reset_state(state)
             return
-        initial_frame_idx, next_obj_id = initial
+        initial_frame_idx, next_obj_id, labeled_frames = initial
 
         mask_dir.mkdir(
             parents=True,
@@ -908,8 +1009,17 @@ def process_video(
                 f"Could not create output video: {output_path}"
             )
 
-        # The capture must be reset because we consumed initial frames during selection.
+        # The capture must be reset because we seeked during selection.
         capture.set(cv2.CAP_PROP_POS_FRAMES, 0)
+
+        reverse_results = propagate_reverse_prefix(
+            predictor,
+            state,
+            device,
+            initial_frame_idx,
+            width,
+            height,
+        )
 
         wrote = 0
         blank_mask = np.zeros((height, width), dtype=np.uint8)
@@ -919,13 +1029,14 @@ def process_video(
                 raise RuntimeError(
                     "Video decoder returned fewer frames than expected."
                 )
-            save_binary_mask(blank_mask, mask_dir / f"{idx:06d}.png")
-            writer.write(frame)
+            binary_mask, masks = reverse_results.pop(idx, (blank_mask, {}))
+            save_binary_mask(binary_mask, mask_dir / f"{idx:06d}.png")
+            writer.write(overlay_masks(frame, masks))
             wrote += 1
             log_progress(wrote, frame_count, device, "frames")
 
         next_start_frame = initial_frame_idx
-        handled_frames = {initial_frame_idx}
+        handled_frames = set(labeled_frames)
         prompt_enabled = True
         cached_frame_idx = None
         cached_frame = None
